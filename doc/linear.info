@@ -1,0 +1,1025 @@
+Info file: linear.info,    -*-Text-*-
+produced by ‘texinfo-format-buffer’
+from file ‘linear.texi’
+using ‘texinfmt.el’ on Emacs version 31.1.
+
+INFO-DIR-SECTION Emacs
+START-INFO-DIR-ENTRY
+* Linear: (linear).             Magit-style Transient client for Linear.
+END-INFO-DIR-ENTRY
+
+
+
+
+
+
+File: linear.info, Node: Top, Next: Introduction, Prev: (dir), Up: (dir)
+
+linear.el User Manual
+*********************
+
+
+This manual is for `linear.el' (version 0.1.0), a Magit-style
+Transient and Dired-like Emacs client for Linear.
+
+Copyright (C) 2026 linear.el contributors.
+
+
+* Menu:
+
+* Introduction::                Design philosophy and requirements.
+* Installation and Setup::      Loading, API keys, and project scoping.
+* Browsing Issues::             Status groups, folding, filtering, and sorting.
+* Marking and Soft Delete::     Dired-style marks, bulk actions, and archiving.
+* Issue Detail View::           Reading issues, clickable relations, and comments.
+* Creating and Editing::        Transients and commit-style edit buffers.
+* Linking Issues::              Relations, hierarchies, and marked-to-point links.
+* Sharing and Agent Context::   Copying links and Markdown context for AI agents.
+* Evil Mode Integration::       Evil and evil-collection keybinding reference.
+* Customization::               All user options and variables.
+* Architecture and Testing::    Modules, caching, transport, and ERT tests.
+* Command and Variable Index::  Index of commands and options.
+* Concept Index::               Index of concepts.
+
+
+
+File: linear.info, Node: Introduction, Next: Installation and Setup, Prev: Top, Up: Top
+
+Introduction
+************
+
+`linear.el' is an Emacs client for Linear (https://linear.app)
+designed around four familiar Emacs idioms:
+
+*Collapsible status-grouped issue lists*
+     (`linear-list-mode') Combine Magit-style collapsible sections
+     with Dired-style marking, flagging, filtering, and sorting.
+
+*Magit-style Transient menus*
+     (`transient.el') Discoverable popups for creating issues, editing
+     fields (individually or in bulk), linking issues, sharing
+     context, filtering, and sorting.
+
+*Commit-buffer-style prose editing*
+     (`linear-edit-mode') Compose titles, Markdown descriptions, and
+     comments with `C-c C-c' (or Evil `ZZ') to submit and
+     `C-c C-k' (or Evil `ZQ') to cancel.
+
+*First-class Evil and `evil-collection' compatibility*
+     Activates automatically when `evil' is loaded.
+
+
+Requirements
+============
+
+   * GNU Emacs 29.1 or newer (uses built-in `transient', `json',
+     `auth-source', `seq', and `project').
+
+   * Zero required external Emacs Lisp packages.
+
+   * `curl' in `PATH' (required for all HTTP requests).
+
+   * Optional integrations: `evil', `gfm-mode' or `markdown-mode'.
+
+
+
+File: linear.info, Node: Installation and Setup, Next: Browsing Issues, Prev: Introduction, Up: Top
+
+Installation and Setup
+**********************
+
+* Menu:
+
+* Loading the Package::         Configuring Emacs to load linear.el.
+* Authentication::              Providing your Linear API key.
+* Project Scoping::             Setting a default project or using .dir-locals.el.
+* Installing the Info Manual::  Making this manual available in C-h i.
+
+
+
+File: linear.info, Node: Loading the Package, Next: Authentication, Prev: Installation and Setup, Up: Installation and Setup
+
+Loading the Package
+===================
+
+Using built-in `use-package':
+
+     (use-package linear
+       :load-path "/path/to/linear.el"
+       :commands (linear linear-set-project linear-dispatch)
+       :custom
+       (linear-default-project "My Project"))
+
+Or with plain `init.el':
+
+     (add-to-list 'load-path "/path/to/linear.el")
+     (require 'linear)
+
+Or with Doom Emacs in `config.el':
+
+     (use-package! linear
+       :load-path "/path/to/linear.el"
+       :commands (linear linear-set-project linear-dispatch))
+
+
+
+File: linear.info, Node: Authentication, Next: Project Scoping, Prev: Loading the Package, Up: Installation and Setup
+
+Authentication
+==============
+
+`linear.el' supports both *OAuth 2.0 (with PKCE)* and
+*Personal API Keys*.
+
+
+Option A: OAuth 2.0 Login Flow (PKCE)
+-------------------------------------
+
+Create an OAuth application at
+`https://linear.app/{{ USERNAME }}/settings/api/applications/new'
+(replacing `{{ USERNAME }}' with your Linear workspace slug)
+and set its Callback URL to `http://localhost' (no local server is
+required).  `linear-oauth-redirect-uri' defaults to
+`http://localhost', so no Elisp configuration is required.
+
+Run `M-x linear-login' (or press `?' then `A' to open
+`linear-auth-transient'; use `C-u M-x linear-login' to enter a
+different Client ID):
+
+1. Enter Client ID and open link
+     `linear-login' prompts for your Client ID if unset, generates a
+     CSRF `state' and RFC 7636 PKCE `S256' challenge, displays the
+     authorization URL in `*linear-oauth*', copies it to your
+     clipboard, and optionally opens it in your browser.
+
+2. Paste redirect URL or code
+     After approving in Linear, your browser will redirect to
+     `http://localhost?code=...&state=...' (a connection-refused page
+     in the browser is expected).  Copy either the full redirect URL
+     from your browser's address bar or just the `code' parameter and
+     paste it into the minibuffer prompt.
+
+3. Automatic persistence and refresh
+     Tokens (and your Client ID) are saved to
+     `linear-oauth-token-file' with `0600' permissions.  Expired
+     tokens refresh automatically across Emacs restarts with Linear's
+     refresh-token rotation.  Run `M-x linear-logout' to revoke the
+     token and clear local credentials, or `M-x linear-oauth-status'
+     to inspect token expiry.
+
+
+Option B: Personal API Key
+--------------------------
+
+Create a Personal API Key in Linear under
+*Settings -> Security & access -> Personal API keys*.
+
+`linear-api-get-key' resolves credentials in the following order:
+
+1. `linear-api-key'
+     Custom variable set to a key string or a zero-argument function
+     returning the key.
+
+2. Stored OAuth 2.0 token
+     Access token saved by `M-x linear-login' (sent as
+     `Authorization: Bearer <token>').
+
+3. `auth-source'
+     Lookup matching host `api.linear.app' and user `apikey'.  For
+     example, in `~/.authinfo.gpg':
+
+          machine api.linear.app login apikey password lin_api_xxxxxxxxxxxxxxxx
+
+4. `LINEAR_API_KEY'
+     Environment variable fallback.
+
+
+
+File: linear.info, Node: Project Scoping, Next: Installing the Info Manual, Prev: Authentication, Up: Installation and Setup
+
+Project Scoping
+===============
+
+`linear.el' focuses primarily on working inside a single Linear
+project while making it easy to switch scopes at any time.
+
+`linear-default-project' accepts a project name, slug, or UUID (or a
+team key/name) and is marked safe as a directory-local variable.  To
+bind a git repository to its corresponding Linear project
+automatically, add a `.dir-locals.el' at the repository root:
+
+     ((nil . ((linear-default-project . "Linear Emacs Client"))))
+
+When you invoke `M-x linear', scope resolution follows this order:
+
+1. `linear-default-project'
+     Buffer/directory-local or global default project (or team).
+
+2. Session active scope
+     The most recently selected scope in the current Emacs session.
+
+3. Interactive prompt
+     Lists all Projects first, followed by Teams and Team issues
+     without a project.
+
+Calling `C-u M-x linear' always prompts for a scope.
+
+
+
+File: linear.info, Node: Installing the Info Manual, Prev: Project Scoping, Up: Installation and Setup
+
+Installing the Info Manual
+==========================
+
+Loading `linear' automatically registers the `doc/' directory with
+Emacs Info, so `M-x linear-info' (or `I' inside `linear-dispatch')
+opens this manual immediately and `C-h i' lists *Linear* in the Info
+directory.
+
+If you want `C-h i' to list the manual even before `linear' is loaded
+(e.g., when lazy-loading with `use-package'), add:
+
+     (with-eval-after-load 'info
+       (add-to-list 'Info-directory-list "/path/to/linear.el/doc"))
+
+
+
+File: linear.info, Node: Browsing Issues, Next: Marking and Soft Delete, Prev: Installation and Setup, Up: Top
+
+Browsing Issues
+***************
+
+Invoke `M-x linear' (aliased as `linear-open') to open the collapsible
+issue list buffer (`linear-list-mode').
+
+
+Status Groups and Folding
+=========================
+
+Issues are grouped into collapsible sections ordered by Linear
+workflow state category:
+
+`started'
+     Active work (e.g., In Progress).
+`unstarted'
+     Queued work (e.g., Todo).
+`backlog'
+     Backlog items.
+`triage'
+     Incoming triage items.
+`completed'
+     Finished work (e.g., Done; collapsed by default).
+`canceled'
+     Canceled work (collapsed by default).
+
+By default, states whose type is in `linear-collapsed-state-types'
+(`'("completed" "canceled")') start collapsed.  Fold state is
+preserved across refreshes, sorting, filtering, and issue updates.
+
+Each issue row displays:
+
+       [Mark]  [ID]      [Pri]  [Assignee]     [Labels]            [Title]
+       *       ENG-142   Urg    @mira          backend, api        Fix webhook retry
+
+Navigation and folding commands in `linear-list-mode':
+
+`RET'
+     Open the issue at point in `linear-issue-mode', or toggle folding
+     when point is on a status section header
+     (`linear-list-open-at-point').
+`TAB'
+     Toggle folding of the status group at point
+     (`linear-list-toggle-section').  In Evil normal state, `za',
+     `zo', and `zc' also control folding.
+`S-TAB'
+     Expand all sections if any are collapsed; otherwise collapse all
+     (`linear-list-toggle-all-sections').  In Evil normal state,
+     `zR' expands all and `zM' collapses all.
+`M-n'
+`M-p'
+     Move to the next or previous status section header
+     (`linear-list-next-section', `linear-list-previous-section').  In
+     Evil normal state, use `gj'/`gk' or `]]'/`[['.
+`P'
+     Switch between Projects, Teams, or Team issues without a project
+     (`linear-set-project').  With `C-u P', refreshes workspace
+     projects and teams from Linear first.
+`r'
+     Refresh issues from Linear (`linear-list-refresh').  With prefix
+     argument `C-u', also refreshes cached workspace and team
+     metadata.
+`o'
+     Open the issue at point in your web browser (`linear-list-browse-at-point';
+     `gx' in Evil).
+`?'
+     Open the top-level `linear-dispatch' Transient hub.
+
+
+Filtering and Sorting
+=====================
+
+Press `f' to open `linear-filter-transient'.  Active filters appear in
+the buffer header line and update the list live:
+
+`q'
+     Filter by case-insensitive substring matching identifier, title,
+     assignee, or labels (`linear-filter-by-query').
+`m'
+     Toggle showing only issues assigned to `@me'
+     (`linear-filter-by-me').
+`a'
+     Filter by a specific team member or unassigned issues
+     (`linear-filter-by-assignee').
+`p'
+     Filter by priority (`linear-filter-by-priority').
+`l'
+     Filter by label (`linear-filter-by-label').
+`c'
+     Clear all active filters (`linear-filter-clear').
+
+Press `S' to open `linear-sort-transient' and sort issues within each
+status group by priority (`p'), recently updated (`u'), recently
+created (`c'), identifier (`i'), or title (`t').
+
+
+
+File: linear.info, Node: Marking and Soft Delete, Next: Issue Detail View, Prev: Browsing Issues, Up: Top
+
+Marking and Soft Delete
+***********************
+
+`linear-list-mode' mirrors Dired's marking model so single and bulk
+operations feel identical.
+
+
+Marking Issues
+==============
+
+`m'
+     Mark the issue at point with `*' and advance one line
+     (`linear-list-mark').  When called on a status section header,
+     marks all issues in that section.  When a region (or Evil Visual
+     selection) is active, marks all visible issues in the selection.
+`u'
+     Unmark the issue, section, or active region
+     (`linear-list-unmark').
+`U'
+     Clear all `*' marks and `D' flags (`linear-list-unmark-all').
+`t'
+     Toggle `*' marks on all visible issues while leaving `D' flags
+     untouched (`linear-list-toggle-marks').
+
+
+The Dired Target Rule
+=====================
+
+Every mutating or sharing command (`e', `s', `L', `Y'/`w') follows the
+Dired rule: if one or more issues are marked with `*', the action
+operates on all marked issues; otherwise it operates on the issue at
+point.
+
+
+Soft Delete (Archiving)
+=======================
+
+`d'
+     Flag the issue at point (or section / active region) with `D' for
+     soft-delete (`linear-list-flag-delete').
+`x'
+     Execute soft-delete on all `D'-flagged issues after confirmation
+     (`linear-list-execute-flagged').  This invokes Linear's
+     `issueArchive' mutation so issues move to Linear's Trash and
+     remain recoverable.
+
+Permanent deletion (`issueDelete') is intentionally separated from
+`d'/`x' and placed inside `linear-edit-transient' under
+`X' with a strict `yes-or-no-p' confirmation prompt.
+
+
+
+File: linear.info, Node: Issue Detail View, Next: Creating and Editing, Prev: Marking and Soft Delete, Up: Top
+
+Issue Detail View
+*****************
+
+Pressing `RET' on an issue in `linear-list-mode' (or running `M-x
+linear-issue-open') opens `linear-issue-mode'.  The buffer renders:
+
+*Header and Metadata*
+     Identifier, title, state, priority, assignee, project, team,
+     labels, cycle, estimate, due date, and clickable URL.
+
+*Relations*
+     Parent issue, sub-issues, outgoing relations (`Blocks', `Relates
+     to', `Duplicate of'), and incoming inverse relations (`Blocked
+     by', `Duplicated by').
+
+*Description*
+     Markdown description text.
+
+*Comments*
+     Chronological comment thread with author and timestamps.
+
+Commands in `linear-issue-mode':
+
+`RET'
+     Follow the linked issue, parent, sub-issue, or URL at point
+     (`linear-issue-follow-at-point').  Navigating to another issue
+     pushes the previous issue onto a buffer-local history stack.
+`^'
+     Navigate back to the previous issue in history, or return to the
+     originating list buffer (`linear-issue-back'; also bound to
+     `C-o' in Evil normal state).
+`C'
+     Open a `linear-edit-mode' buffer to post a new comment
+     (`linear-issue-add-comment').
+`u'
+     Remove the issue relation on the current line after confirmation
+     (`linear-issue-unlink-at-point').
+`e'
+`s'
+`L'
+`w'
+`d'
+`r'
+`o'
+`?'
+     Consistent action bindings matching `linear-list-mode': edit
+     transient (`e'), quick state (`s'), link transient (`L'),
+     share transient (`w' / Evil `Y'), soft-delete archive (`d'),
+     refresh (`r'), browse in web browser (`o' / Evil
+     `gx'), and top-level dispatch (`?').
+
+
+
+File: linear.info, Node: Creating and Editing, Next: Linking Issues, Prev: Issue Detail View, Up: Top
+
+Creating and Editing Issues
+***************************
+
+
+Creating Issues
+===============
+
+Press `c' to open `linear-create-transient'.  By default, the active
+project and its team are preselected automatically.  You can set
+optional infix arguments before creating:
+
+`-t'
+     Team (`--team=').
+`-P'
+     Project (`--project=').
+`-s'
+     Initial workflow state (`--state=').
+`-p'
+     Priority (`--priority=': Urgent, High, Medium, Low, None).
+`-a'
+     Assignee (`--assignee=', including `@me').
+`-l'
+     Comma-separated labels (`--labels=').
+`-u'
+     Parent issue identifier (`--parent=').
+
+Then choose a creation action:
+
+`c'
+     Open a `linear-edit-mode' buffer to write the title on line 1 and
+     Markdown description on subsequent lines
+     (`linear-create-in-buffer').
+`q'
+     Quickly create an issue with a title prompted in the minibuffer
+     (`linear-create-quick').
+
+
+Editing Issues
+==============
+
+Press `s' anywhere in the list or detail view for an immediate
+`completing-read' workflow state change (single or bulk).  Moving an
+issue's state immediately relocates it to the corresponding status
+section in `linear-list-mode'.
+
+Press `e' to open `linear-edit-transient':
+
+`s'
+     Change workflow state (single or bulk).
+`p'
+     Change priority (single or bulk).
+`a'
+     Set or clear assignee, including `@me' and `<Unassigned>' (single
+     or bulk).
+`P'
+     Move to another project or clear project (single or bulk).
+`l'
+     Replace labels (single or bulk).
+`t'
+     Edit title in the minibuffer (single issue).
+`d'
+     Edit Markdown description in `linear-edit-mode' (single issue).
+`e'
+     Edit both title and description in `linear-edit-mode' (single
+     issue).
+`C'
+     Add a comment in `linear-edit-mode' (single issue).
+`x'
+     Soft-delete (archive) target issue(s) after confirmation.
+`X'
+     Permanently delete target issue(s) after `yes-or-no-p'
+     confirmation.
+
+
+Commit-Style Edit Buffer
+========================
+
+`linear-edit-mode' is a minor mode activated on top of `gfm-mode',
+`markdown-mode', or `text-mode' (configurable via
+`linear-edit-major-mode').  When composing or editing both title and
+description, the first non-empty line is parsed as the title and the
+remainder as the Markdown description.
+
+`C-c C-c'
+     Submit the buffer contents to Linear and restore the previous
+     window configuration (`linear-edit-commit'; Evil normal state
+     `ZZ').
+`C-c C-k'
+     Abort editing and discard the buffer (`linear-edit-cancel'; Evil
+     normal state `ZQ').
+
+
+
+File: linear.info, Node: Linking Issues, Next: Sharing and Agent Context, Prev: Creating and Editing, Up: Top
+
+Linking and Relating Issues
+***************************
+
+Press `L' in either `linear-list-mode' or `linear-issue-mode' to open
+`linear-link-transient'.
+
+
+Two Linking Workflows
+=====================
+
+*Single issue*
+     Place point on an issue, press `L', choose the relation type, and
+     select the target issue via `completing-read'.
+
+*Dired marked-to-point*
+     Mark one or more source issues with `m', move point onto an
+     unmarked target issue, and press `L'.  The transient header
+     displays `Link marked [ENG-1, ENG-2] --> ENG-5' and links every
+     marked issue directly to the target at point without prompting.
+
+
+Relation Commands
+=================
+
+`b'
+     Source issue(s) *block* target issue (`linear-link-blocks').
+`B'
+     Source issue(s) are *blocked by* target issue
+     (`linear-link-blocked-by').
+`r'
+     Source issue(s) *relate to* target issue
+     (`linear-link-relates-to').
+`d'
+     Source issue(s) are *duplicate of* target issue
+     (`linear-link-duplicate-of').
+`p'
+     Set target issue as the *parent* of source issue(s)
+     (`linear-link-set-parent').
+`P'
+     Clear the parent issue from target issue(s)
+     (`linear-link-clear-parent').
+`u'
+     Pick an existing relation on the current issue and remove it
+     (`linear-link-unlink').
+
+
+
+File: linear.info, Node: Sharing and Agent Context, Next: Evil Mode Integration, Prev: Linking Issues, Up: Top
+
+Sharing and Agent Context
+*************************
+
+Press `w' (Emacs state) or `Y' (Evil normal state, or inside `?'
+`linear-dispatch') to open `linear-share-transient'.  Like all other
+actions, it operates on all Dired-marked issues if any are marked, or
+on the issue at point / current detail issue otherwise.
+
+
+Share Options and Actions
+=========================
+
+`-C'
+     Toggle `--no-comments' to exclude comment threads when copying
+     agent context.
+`l'
+     Copy the Linear URL(s) to the clipboard
+     (`linear-share-copy-link').
+`m'
+     Copy Markdown link(s) formatted as `[ENG-123: Title](url)'
+     (`linear-share-copy-markdown-link').
+`i'
+     Copy issue identifier(s) such as `ENG-123'
+     (`linear-share-copy-identifier').
+`c'
+     Copy rich, structured Markdown context ready to paste into an AI
+     coding agent (`linear-share-copy-agent-context').
+
+
+Agent Context Format
+====================
+
+When `c' is invoked from `linear-list-mode' on summary-only
+cached issues, `linear.el' automatically fetches full issue details
+(description, parent, sub-issues, bidirectional relations, and comments)
+before copying to the clipboard.  Multiple marked issues are joined with
+`---' dividers.
+
+You can customize the exported format by setting
+`linear-share-agent-context-function' to a custom function accepting
+`(issue include-comments)'.
+
+
+
+File: linear.info, Node: Evil Mode Integration, Next: Customization, Prev: Sharing and Agent Context, Up: Top
+
+Evil Mode Integration
+*********************
+
+When `evil' is loaded (and `linear-evil-enable' is non-nil),
+`linear-evil.el' automatically configures `normal' initial
+state for `linear-list-mode' and `linear-issue-mode' using
+`evil-collection-dired' and `evil-collection-magit'
+conventions.  Standard Vim motions (`h/j/k/l', `gg/G', `/',
+`n/N', `v/V') remain untouched.
+
+
+Issue List Bindings (Evil)
+==========================
+
+`RET'
+     Open issue detail or toggle status header.
+`TAB / za / zo / zc'
+     Toggle, open, or close status section fold.
+`S-TAB / zR / zM'
+     Toggle all, expand all, or collapse all sections.
+`gj / gk / ]] / [['
+     Jump to next or previous status section header.
+`m / u / U / t'
+     Mark, unmark, unmark all, or toggle marks.  `m', `u', and
+     `d' also work in Evil Visual state (`v'/`V') to mark ranges.
+`d / x'
+     Flag for soft-delete (archive) / execute flagged archives.
+`r / gx / Y / q'
+     Refresh / browse in browser / Share transient / quit window.
+`P / ? / c / e / s / L / f / S'
+     Project scope / dispatch / create / edit / state / link / filter
+     / sort.
+
+
+Issue Detail and Edit Bindings (Evil)
+=====================================
+
+In `linear-issue-mode' normal state:
+
+`RET'
+     Follow linked issue or URL at point.
+`C-o / ^'
+     Navigate back in issue history (or return to list buffer).
+`r / gx / Y / q'
+     Refresh / browse in browser / Share transient / quit window.
+`e / s / L / C / c / d / u / ?'
+     Edit / state / link / comment / create / archive / unlink at
+     point / dispatch.
+
+In `linear-edit-mode' normal state:
+
+`ZZ'
+     Commit and submit to Linear (`linear-edit-commit').
+`ZQ'
+     Cancel and discard buffer (`linear-edit-cancel').
+
+
+
+File: linear.info, Node: Customization, Next: Architecture and Testing, Prev: Evil Mode Integration, Up: Top
+
+Customization Reference
+***********************
+
+All user options belong to the `linear' customization group (`M-x
+customize-group RET linear RET').
+
+
+Core & Scope Options
+====================
+
+ -- User Option: linear-default-project
+     Default Linear project name, slug, or UUID (or team key/name) opened by
+     `M-x linear'.  Safe as a directory-local variable.  Default: `nil'.
+
+
+API & Transport Options
+=======================
+
+ -- User Option: linear-api-endpoint
+     GraphQL API endpoint URL.  Default:
+     `"https://api.linear.app/graphql"'.
+
+ -- User Option: linear-api-key
+     Linear API key string or zero-argument function returning one.
+     When `nil', falls back to `auth-source' and `LINEAR_API_KEY'.
+     Default: `nil'.
+
+ -- User Option: linear-api-auth-type
+     How the `Authorization' header is formatted: `auto' (default),
+     `api-key' (raw Personal API Key), or `oauth' (prepends
+     `Bearer ').
+
+ -- User Option: linear-api-curl-program
+     Path to the `curl' executable for async HTTP transport.
+     `curl' is required; requests signal a `user-error' when this
+     is `nil'.  Default: result of
+     `(executable-find "curl")'.
+
+ -- User Option: linear-api-timeout
+     HTTP request timeout in seconds.  Default: `30'.
+
+ -- User Option: linear-api-page-size
+     Number of issues requested per GraphQL page (cursor pagination
+     fetches all remaining pages automatically).  Default: `50'.
+
+
+OAuth 2.0 Options
+=================
+
+ -- User Option: linear-oauth-client-id
+     Linear OAuth application Client ID.  When `nil',
+     `linear-login' prompts interactively.  Default: `nil'.
+
+ -- User Option: linear-oauth-client-secret
+     Optional OAuth Client Secret (string or zero-argument function).  Leave
+     `nil' for public PKCE clients.  Default: `nil'.
+
+ -- User Option: linear-oauth-redirect-uri
+     Redirect URI registered with your Linear OAuth application.  Must match
+     the Callback URL configured in Linear exactly.  Default:
+     `"http://localhost"'.
+
+ -- User Option: linear-oauth-scopes
+     Comma-separated Linear OAuth scopes requested during login.  Default:
+     `"read,write"'.
+
+ -- User Option: linear-oauth-use-pkce
+     When non-nil, include RFC 7636 PKCE (`S256') parameters.  Default:
+     `t'.
+
+ -- User Option: linear-oauth-browse-url
+     Whether `linear-login' opens the authorization link in your
+     browser: `ask' (default), `t', or `nil'.
+
+ -- User Option: linear-oauth-token-file
+     Path where OAuth tokens are stored (with `0600' permissions;
+     supports `.gpg').  Default:
+     `linear-oauth-token.json' in `user-emacs-directory'.
+
+
+List View Options
+=================
+
+ -- User Option: linear-collapsed-state-types
+     List of Linear workflow state type strings collapsed by default
+     when a list buffer first renders.  Default: `'("completed"
+     "canceled")'.
+
+ -- User Option: linear-list-show-empty-groups
+     When non-nil, display workflow status group headers even when
+     they have zero matching issues.  Default: `nil'.
+
+ -- User Option: linear-list-default-sort
+     Default sort order within each status group: `priority' (default),
+     `updated', `created', `identifier', or `title'.
+
+
+Editing, Sharing, and Evil Options
+==================================
+
+ -- User Option: linear-edit-major-mode
+     Major mode function used for `linear-edit-mode' buffers.  When
+     `nil', prefers `gfm-mode', then `markdown-mode', then
+     `text-mode'.  Default: `nil'.
+
+ -- User Option: linear-share-include-comments
+     When non-nil, include comments in exported agent context by default
+     (can be overridden per invocation via `-C' in
+     `linear-share-transient').  Default: `t'.
+
+ -- User Option: linear-share-agent-context-function
+     Function called as `(func issue include-comments)' to format an
+     issue alist for agent context export.  Default:
+     `#'linear-share-format-agent-context'.
+
+ -- User Option: linear-evil-enable
+     When non-nil, configure Evil states and keybindings automatically when
+     `evil' is loaded.  Default: `t'.
+
+
+
+File: linear.info, Node: Architecture and Testing, Next: Command and Variable Index, Prev: Customization, Up: Top
+
+Architecture and Testing
+************************
+
+
+Module Overview
+===============
+
+`linear.el'
+     Entry point (`linear', `linear-set-project') and scope
+     resolution.
+`linear-api.el'
+     Async `curl' GraphQL client, auth resolution, pagination, and all
+     GraphQL queries and mutations.
+`linear-oauth.el'
+     OAuth 2.0 + PKCE login flow (`linear-login', `linear-logout',
+     `linear-auth-transient'), token storage, and automatic refresh.
+`linear-cache.el'
+     In-memory cache for viewer, teams, projects, lazy per-team
+     metadata (states, labels, members), and issues.
+`linear-list.el'
+     Collapsible status-grouped Dired-like issue list mode
+     (`linear-list-mode').
+`linear-issue.el'
+     Issue detail buffer (`linear-issue-mode') with clickable
+     relations and history stack.
+`linear-edit.el'
+     Commit-style prose editor (`linear-edit-mode').
+`linear-transient.el'
+     Magit-style Transient menus (dispatch, create, edit, link,
+     filter, sort).
+`linear-share.el'
+     Share Transient and Markdown agent-context exporter.
+`linear-evil.el'
+     Optional `evil' and `evil-collection' integration.
+
+
+GraphQL Complexity and Caching
+==============================
+
+Linear enforces a 10,000-point GraphQL query complexity limit.  To
+stay well under this budget:
+
+*Lightweight bootstrap*
+     Initial bootstrap fetches only viewer, team summaries, and
+     projects.
+
+*Lazy per-team metadata*
+     Per-team workflow states, labels, and active members are fetched lazily
+     for the active project or team scope via
+     `linear-cache-ensure-team-metadata'.
+
+*Bounded pagination*
+     Issue lists paginate at `linear-api-page-size' (default 50) with
+     bounded `labels(first: 10)'.
+
+*Manual refresh*
+     Press `C-u r' to force-refresh cached workspace and team
+     metadata, or run `M-x linear-cache-clear'.
+
+
+Running the Test Suite
+======================
+
+Offline ERT unit tests use a mock transport function
+(`linear-api-transport-function') and require no network access:
+
+     emacs -batch -L . -l ert -l test/linear-test.el \
+       -f ert-run-tests-batch-and-exit
+
+Strict byte-compilation check:
+
+     emacs -batch -L . --eval '(setq byte-compile-error-on-warn t)' \
+       -f batch-byte-compile linear-*.el linear.el
+
+
+
+File: linear.info, Node: Command and Variable Index, Next: Concept Index, Prev: Architecture and Testing, Up: Top
+
+Command and Variable Index
+**************************
+
+
+* Menu:
+
+* linear:                       Browsing Issues.        (line   6)
+* linear-api-auth-type:         Customization.          (line  32)
+* linear-api-curl-program:      Customization.          (line  37)
+* linear-api-endpoint:          Customization.          (line  23)
+* linear-api-key:               Customization.          (line  27)
+* linear-api-page-size:         Customization.          (line  46)
+* linear-api-timeout:           Customization.          (line  43)
+* linear-auth-transient:        Authentication.         (line   5)
+* linear-collapsed-state-types: Customization.          (line  88)
+* linear-create-transient:      Creating and Editing.   (line   9)
+* linear-default-project:       Customization.          (line  15)
+* linear-default-project:       Project Scoping.        (line   9)
+* linear-edit-major-mode:       Customization.          (line 105)
+* linear-edit-transient:        Creating and Editing.   (line  42)
+* linear-evil-enable:           Customization.          (line 120)
+* linear-filter-transient:      Browsing Issues.        (line  75)
+* linear-info:                  Installing the Info Manual.  (line   5)
+* linear-link-transient:        Linking Issues.         (line   5)
+* linear-list-default-sort:     Customization.          (line  97)
+* linear-list-show-empty-groups: Customization.         (line  93)
+* linear-login:                 Authentication.         (line   5)
+* linear-logout:                Authentication.         (line   5)
+* linear-oauth-browse-url:      Customization.          (line  75)
+* linear-oauth-client-id:       Customization.          (line  54)
+* linear-oauth-client-secret:   Customization.          (line  58)
+* linear-oauth-redirect-uri:    Customization.          (line  62)
+* linear-oauth-scopes:          Customization.          (line  67)
+* linear-oauth-status:          Authentication.         (line   5)
+* linear-oauth-token-file:      Customization.          (line  79)
+* linear-oauth-use-pkce:        Customization.          (line  71)
+* linear-open:                  Browsing Issues.        (line   6)
+* linear-set-state:             Creating and Editing.   (line  42)
+* linear-share-agent-context-function: Customization.   (line 115)
+* linear-share-include-comments: Customization.         (line 110)
+* linear-share-transient:       Sharing and Agent Context.  (line   5)
+* linear-sort-transient:        Browsing Issues.        (line  94)
+
+
+
+File: linear.info, Node: Concept Index, Prev: Command and Variable Index, Up: Top
+
+Concept Index
+*************
+
+
+* Menu:
+
+* API key:                      Authentication.         (line   5)
+* GraphQL complexity:           Architecture and Testing.  (line  41)
+* OAuth 2.0:                    Authentication.         (line   5)
+* PKCE:                         Authentication.         (line   5)
+* agent context:                Sharing and Agent Context.  (line   5)
+* architecture:                 Architecture and Testing.  (line   5)
+* archiving:                    Marking and Soft Delete.  (line   5)
+* auth-source:                  Authentication.         (line   5)
+* authentication:               Authentication.         (line   5)
+* browsing issues:              Browsing Issues.        (line   5)
+* bulk actions:                 Marking and Soft Delete.  (line  30)
+* caching:                      Architecture and Testing.  (line  41)
+* clipboard:                    Sharing and Agent Context.  (line   5)
+* creating issues:              Creating and Editing.   (line   5)
+* customization:                Customization.          (line   5)
+* dependencies:                 Introduction.           (line  29)
+* dir-locals.el:                Project Scoping.        (line   5)
+* dired marks:                  Marking and Soft Delete.  (line   5)
+* editing issues:               Creating and Editing.   (line   5)
+* evil-collection:              Evil Mode Integration.  (line   5)
+* evil-mode:                    Evil Mode Integration.  (line   5)
+* filtering:                    Browsing Issues.        (line  74)
+* folding:                      Browsing Issues.        (line  12)
+* info manual:                  Installing the Info Manual.  (line   5)
+* installation:                 Installation and Setup.  (line   5)
+* introduction:                 Introduction.           (line   5)
+* issue detail:                 Issue Detail View.      (line   5)
+* issue relations:              Linking Issues.         (line   5)
+* linear-edit-mode:             Creating and Editing.   (line   5)
+* linear-issue-mode:            Issue Detail View.      (line   5)
+* linear-list-mode:             Browsing Issues.        (line   5)
+* linking issues:               Linking Issues.         (line   5)
+* marking:                      Marking and Soft Delete.  (line   5)
+* overview:                     Introduction.           (line   5)
+* project scope:                Project Scoping.        (line   5)
+* requirements:                 Introduction.           (line  29)
+* setup:                        Installation and Setup.  (line   5)
+* sharing:                      Sharing and Agent Context.  (line   5)
+* soft delete:                  Marking and Soft Delete.  (line   5)
+* sorting:                      Browsing Issues.        (line  74)
+* status groups:                Browsing Issues.        (line  12)
+* testing:                      Architecture and Testing.  (line   5)
+* variables:                    Customization.          (line   5)
+
+Tag table:
+Node: Top286
+Node: Introduction1532
+Node: Installation and Setup2761
+Node: Loading the Package3208
+Node: Authentication3861
+Node: Project Scoping6378
+Node: Installing the Info Manual7411
+Node: Browsing Issues8012
+Node: Marking and Soft Delete11170
+Node: Issue Detail View12834
+Node: Creating and Editing14517
+Node: Linking Issues17142
+Node: Sharing and Agent Context18540
+Node: Evil Mode Integration20011
+Node: Customization21839
+Node: Architecture and Testing26005
+Node: Command and Variable Index28378
+Node: Concept Index30983
+
+End tag table

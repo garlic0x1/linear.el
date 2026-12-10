@@ -1,0 +1,954 @@
+\input texinfo   @c -*-texinfo-*-
+@c %**start of header
+@setfilename linear.info
+@settitle linear.el User Manual
+@synindex vr fn
+@c %**end of header
+
+@copying
+This manual is for @code{linear.el} (version 0.1.0), a Magit-style
+Transient and Dired-like Emacs client for Linear.
+
+Copyright @copyright{} 2026 linear.el contributors.
+@end copying
+
+@dircategory Emacs
+@direntry
+* Linear: (linear).             Magit-style Transient client for Linear.
+@end direntry
+
+@titlepage
+@title linear.el User Manual
+@subtitle A Magit-style Transient and Dired-like Emacs client for Linear
+@author linear.el contributors
+@page
+@vskip 0pt plus 1filll
+@insertcopying
+@end titlepage
+
+@contents
+
+@ifnottex
+@node Top, Introduction, (dir), (dir)
+@top linear.el User Manual
+
+@insertcopying
+
+@menu
+* Introduction::                Design philosophy and requirements.
+* Installation and Setup::      Loading, API keys, and project scoping.
+* Browsing Issues::             Status groups, folding, filtering, and sorting.
+* Marking and Soft Delete::     Dired-style marks, bulk actions, and archiving.
+* Issue Detail View::           Reading issues, clickable relations, and comments.
+* Creating and Editing::        Transients and commit-style edit buffers.
+* Linking Issues::              Relations, hierarchies, and marked-to-point links.
+* Sharing and Agent Context::   Copying links and Markdown context for AI agents.
+* Evil Mode Integration::       Evil and evil-collection keybinding reference.
+* Customization::               All user options and variables.
+* Architecture and Testing::    Modules, caching, transport, and ERT tests.
+* Command and Variable Index::  Index of commands and options.
+* Concept Index::               Index of concepts.
+@end menu
+@end ifnottex
+
+@c ====================================================================
+@node Introduction, Installation and Setup, Top, Top
+@chapter Introduction
+@cindex introduction
+@cindex overview
+
+@code{linear.el} is an Emacs client for @uref{https://linear.app, Linear}
+designed around four familiar Emacs idioms:
+
+@table @strong
+@item Collapsible status-grouped issue lists
+(@code{linear-list-mode}) Combine Magit-style collapsible sections with
+Dired-style marking, flagging, filtering, and sorting.
+
+@item Magit-style Transient menus
+(@code{transient.el}) Discoverable popups for creating issues, editing
+fields (individually or in bulk), linking issues, sharing context,
+filtering, and sorting.
+
+@item Commit-buffer-style prose editing
+(@code{linear-edit-mode}) Compose titles, Markdown descriptions, and
+comments with @kbd{C-c C-c} (or Evil @kbd{ZZ}) to submit and
+@kbd{C-c C-k} (or Evil @kbd{ZQ}) to cancel.
+
+@item First-class Evil and @code{evil-collection} compatibility
+Activates automatically when @code{evil} is loaded.
+@end table
+
+@section Requirements
+@cindex requirements
+@cindex dependencies
+
+@itemize @bullet
+@item GNU Emacs 29.1 or newer (uses built-in @code{transient}, @code{json},
+@code{auth-source}, @code{seq}, and @code{project}).
+
+@item Zero required external Emacs Lisp packages.
+
+@item @command{curl} in @env{PATH} (required for all HTTP requests).
+
+@item Optional integrations: @code{evil}, @code{gfm-mode} or @code{markdown-mode}.
+@end itemize
+
+@c ====================================================================
+@node Installation and Setup, Browsing Issues, Introduction, Top
+@chapter Installation and Setup
+@cindex installation
+@cindex setup
+
+@menu
+* Loading the Package::         Configuring Emacs to load linear.el.
+* Authentication::              Providing your Linear API key.
+* Project Scoping::             Setting a default project or using .dir-locals.el.
+* Installing the Info Manual::  Making this manual available in C-h i.
+@end menu
+
+@node Loading the Package, Authentication, Installation and Setup, Installation and Setup
+@section Loading the Package
+
+Using built-in @code{use-package}:
+
+@example
+(use-package linear
+  :load-path "/path/to/linear.el"
+  :commands (linear linear-set-project linear-dispatch)
+  :custom
+  (linear-default-project "My Project"))
+@end example
+
+Or with plain @file{init.el}:
+
+@example
+(add-to-list 'load-path "/path/to/linear.el")
+(require 'linear)
+@end example
+
+Or with Doom Emacs in @file{config.el}:
+
+@example
+(use-package! linear
+  :load-path "/path/to/linear.el"
+  :commands (linear linear-set-project linear-dispatch))
+@end example
+
+@node Authentication, Project Scoping, Loading the Package, Installation and Setup
+@section Authentication
+@cindex authentication
+@cindex OAuth 2.0
+@cindex PKCE
+@cindex API key
+@cindex auth-source
+@findex linear-login
+@findex linear-logout
+@findex linear-oauth-status
+@findex linear-auth-transient
+
+@code{linear.el} supports both @strong{OAuth 2.0 (with PKCE)} and
+@strong{Personal API Keys}.
+
+@subsection Option A: OAuth 2.0 Login Flow (PKCE)
+
+Create an OAuth application at
+@samp{https://linear.app/@{@{ USERNAME @}@}/settings/api/applications/new}
+(replacing @samp{@{@{ USERNAME @}@}} with your Linear workspace slug)
+and set its Callback URL to @samp{http://localhost} (no local server is
+required).  @code{linear-oauth-redirect-uri} defaults to
+@samp{http://localhost}, so no Elisp configuration is required.
+
+Run @kbd{M-x linear-login} (or press @kbd{?} then @kbd{A} to open
+@code{linear-auth-transient}; use @kbd{C-u M-x linear-login} to enter a
+different Client ID):
+
+@table @asis
+@item 1. Enter Client ID and open link
+@code{linear-login} prompts for your Client ID if unset, generates a
+CSRF @code{state} and RFC 7636 PKCE @code{S256} challenge, displays the
+authorization URL in @samp{*linear-oauth*}, copies it to your clipboard,
+and optionally opens it in your browser.
+
+@item 2. Paste redirect URL or code
+After approving in Linear, your browser will redirect to
+@samp{http://localhost?code=...&state=...} (a connection-refused page in
+the browser is expected).  Copy either the full redirect URL from your
+browser's address bar or just the @code{code} parameter and paste it
+into the minibuffer prompt.
+
+@item 3. Automatic persistence and refresh
+Tokens (and your Client ID) are saved to @code{linear-oauth-token-file}
+with @code{0600} permissions.  Expired tokens refresh automatically
+across Emacs restarts with Linear's refresh-token rotation.  Run
+@kbd{M-x linear-logout} to revoke the token and clear local credentials,
+or @kbd{M-x linear-oauth-status} to inspect token expiry.
+@end table
+
+@subsection Option B: Personal API Key
+
+Create a Personal API Key in Linear under
+@strong{Settings -> Security & access -> Personal API keys}.
+
+@code{linear-api-get-key} resolves credentials in the following order:
+
+@table @asis
+@item 1. @code{linear-api-key}
+Custom variable set to a key string or a zero-argument function
+returning the key.
+
+@item 2. Stored OAuth 2.0 token
+Access token saved by @kbd{M-x linear-login} (sent as
+@samp{Authorization: Bearer <token>}).
+
+@item 3. @code{auth-source}
+Lookup matching host @samp{api.linear.app} and user @samp{apikey}.
+For example, in @file{~/.authinfo.gpg}:
+
+@example
+machine api.linear.app login apikey password lin_api_xxxxxxxxxxxxxxxx
+@end example
+
+@item 4. @env{LINEAR_API_KEY}
+Environment variable fallback.
+@end table
+
+@node Project Scoping, Installing the Info Manual, Authentication, Installation and Setup
+@section Project Scoping
+@cindex project scope
+@cindex dir-locals.el
+
+@code{linear.el} focuses primarily on working inside a single Linear
+project while making it easy to switch scopes at any time.
+
+@vindex linear-default-project
+@code{linear-default-project} accepts a project name, slug, or UUID (or
+a team key/name) and is marked safe as a directory-local variable.  To
+bind a git repository to its corresponding Linear project automatically,
+add a @file{.dir-locals.el} at the repository root:
+
+@example
+((nil . ((linear-default-project . "Linear Emacs Client"))))
+@end example
+
+When you invoke @kbd{M-x linear}, scope resolution follows this order:
+
+@table @asis
+@item 1. @code{linear-default-project}
+Buffer/directory-local or global default project (or team).
+
+@item 2. Session active scope
+The most recently selected scope in the current Emacs session.
+
+@item 3. Interactive prompt
+Lists all Projects first, followed by Teams and Team issues without a
+project.
+@end table
+
+Calling @kbd{C-u M-x linear} always prompts for a scope.
+
+@node Installing the Info Manual, , Project Scoping, Installation and Setup
+@section Installing the Info Manual
+@cindex info manual
+@findex linear-info
+
+Loading @code{linear} automatically registers the @file{doc/} directory
+with Emacs Info, so @kbd{M-x linear-info} (or @kbd{I} inside
+@code{linear-dispatch}) opens this manual immediately and @kbd{C-h i}
+lists @strong{Linear} in the Info directory.
+
+If you want @kbd{C-h i} to list the manual even before @code{linear} is
+loaded (e.g., when lazy-loading with @code{use-package}), add:
+
+@example
+(with-eval-after-load 'info
+  (add-to-list 'Info-directory-list "/path/to/linear.el/doc"))
+@end example
+
+@c ====================================================================
+@node Browsing Issues, Marking and Soft Delete, Installation and Setup, Top
+@chapter Browsing Issues
+@cindex browsing issues
+@cindex linear-list-mode
+
+@findex linear
+@findex linear-open
+Invoke @kbd{M-x linear} (aliased as @code{linear-open}) to open the
+collapsible issue list buffer (@code{linear-list-mode}).
+
+@section Status Groups and Folding
+@cindex folding
+@cindex status groups
+
+Issues are grouped into collapsible sections ordered by Linear workflow
+state category:
+
+@table @samp
+@item started
+Active work (e.g., In Progress).
+@item unstarted
+Queued work (e.g., Todo).
+@item backlog
+Backlog items.
+@item triage
+Incoming triage items.
+@item completed
+Finished work (e.g., Done; collapsed by default).
+@item canceled
+Canceled work (collapsed by default).
+@end table
+
+By default, states whose type is in @code{linear-collapsed-state-types}
+(@code{'("completed" "canceled")}) start collapsed.  Fold state is
+preserved across refreshes, sorting, filtering, and issue updates.
+
+Each issue row displays:
+
+@example
+  [Mark]  [ID]      [Pri]  [Assignee]     [Labels]            [Title]
+  *       ENG-142   Urg    @@mira          backend, api        Fix webhook retry
+@end example
+
+Navigation and folding commands in @code{linear-list-mode}:
+
+@table @kbd
+@item RET
+Open the issue at point in @code{linear-issue-mode}, or toggle folding
+when point is on a status section header (@code{linear-list-open-at-point}).
+@item TAB
+Toggle folding of the status group at point (@code{linear-list-toggle-section}).
+In Evil normal state, @kbd{za}, @kbd{zo}, and @kbd{zc} also control folding.
+@item S-TAB
+Expand all sections if any are collapsed; otherwise collapse all
+(@code{linear-list-toggle-all-sections}).  In Evil normal state,
+@kbd{zR} expands all and @kbd{zM} collapses all.
+@item M-n
+@itemx M-p
+Move to the next or previous status section header
+(@code{linear-list-next-section}, @code{linear-list-previous-section}).
+In Evil normal state, use @kbd{gj}/@kbd{gk} or @kbd{]]}/@kbd{[[}.
+@item P
+Switch between Projects, Teams, or Team issues without a project
+(@code{linear-set-project}).  With @kbd{C-u P}, refreshes workspace
+projects and teams from Linear first.
+@item r
+Refresh issues from Linear (@code{linear-list-refresh}).
+With prefix argument @kbd{C-u}, also refreshes cached workspace and team
+metadata.
+@item o
+Open the issue at point in your web browser (@code{linear-list-browse-at-point};
+@kbd{gx} in Evil).
+@item ?
+Open the top-level @code{linear-dispatch} Transient hub.
+@end table
+
+@section Filtering and Sorting
+@cindex filtering
+@cindex sorting
+
+@findex linear-filter-transient
+Press @kbd{f} to open @code{linear-filter-transient}.  Active filters
+appear in the buffer header line and update the list live:
+
+@table @kbd
+@item q
+Filter by case-insensitive substring matching identifier, title,
+assignee, or labels (@code{linear-filter-by-query}).
+@item m
+Toggle showing only issues assigned to @samp{@@me} (@code{linear-filter-by-me}).
+@item a
+Filter by a specific team member or unassigned issues
+(@code{linear-filter-by-assignee}).
+@item p
+Filter by priority (@code{linear-filter-by-priority}).
+@item l
+Filter by label (@code{linear-filter-by-label}).
+@item c
+Clear all active filters (@code{linear-filter-clear}).
+@end table
+
+@findex linear-sort-transient
+Press @kbd{S} to open @code{linear-sort-transient} and sort issues
+within each status group by priority (@kbd{p}), recently updated
+(@kbd{u}), recently created (@kbd{c}), identifier (@kbd{i}), or title
+(@kbd{t}).
+
+@c ====================================================================
+@node Marking and Soft Delete, Issue Detail View, Browsing Issues, Top
+@chapter Marking and Soft Delete
+@cindex marking
+@cindex dired marks
+@cindex soft delete
+@cindex archiving
+
+@code{linear-list-mode} mirrors Dired's marking model so single and bulk
+operations feel identical.
+
+@section Marking Issues
+
+@table @kbd
+@item m
+Mark the issue at point with @samp{*} and advance one line
+(@code{linear-list-mark}).  When called on a status section header,
+marks all issues in that section.  When a region (or Evil Visual
+selection) is active, marks all visible issues in the selection.
+@item u
+Unmark the issue, section, or active region (@code{linear-list-unmark}).
+@item U
+Clear all @samp{*} marks and @samp{D} flags (@code{linear-list-unmark-all}).
+@item t
+Toggle @samp{*} marks on all visible issues while leaving @samp{D} flags
+untouched (@code{linear-list-toggle-marks}).
+@end table
+
+@section The Dired Target Rule
+@cindex bulk actions
+
+Every mutating or sharing command (@kbd{e}, @kbd{s}, @kbd{L}, @kbd{Y}/@kbd{w})
+follows the Dired rule: if one or more issues are marked with @samp{*},
+the action operates on all marked issues; otherwise it operates on the
+issue at point.
+
+@section Soft Delete (Archiving)
+
+@table @kbd
+@item d
+Flag the issue at point (or section / active region) with @samp{D} for
+soft-delete (@code{linear-list-flag-delete}).
+@item x
+Execute soft-delete on all @samp{D}-flagged issues after confirmation
+(@code{linear-list-execute-flagged}).  This invokes Linear's
+@code{issueArchive} mutation so issues move to Linear's Trash and remain
+recoverable.
+@end table
+
+Permanent deletion (@code{issueDelete}) is intentionally separated from
+@kbd{d}/@kbd{x} and placed inside @code{linear-edit-transient} under
+@kbd{X} with a strict @code{yes-or-no-p} confirmation prompt.
+
+@c ====================================================================
+@node Issue Detail View, Creating and Editing, Marking and Soft Delete, Top
+@chapter Issue Detail View
+@cindex issue detail
+@cindex linear-issue-mode
+
+Pressing @kbd{RET} on an issue in @code{linear-list-mode} (or running
+@kbd{M-x linear-issue-open}) opens @code{linear-issue-mode}.  The buffer
+renders:
+
+@table @strong
+@item Header and Metadata
+Identifier, title, state, priority, assignee, project, team, labels,
+cycle, estimate, due date, and clickable URL.
+
+@item Relations
+Parent issue, sub-issues, outgoing relations (@samp{Blocks},
+@samp{Relates to}, @samp{Duplicate of}), and incoming inverse relations
+(@samp{Blocked by}, @samp{Duplicated by}).
+
+@item Description
+Markdown description text.
+
+@item Comments
+Chronological comment thread with author and timestamps.
+@end table
+
+Commands in @code{linear-issue-mode}:
+
+@table @kbd
+@item RET
+Follow the linked issue, parent, sub-issue, or URL at point
+(@code{linear-issue-follow-at-point}).  Navigating to another issue
+pushes the previous issue onto a buffer-local history stack.
+@item ^
+Navigate back to the previous issue in history, or return to the
+originating list buffer (@code{linear-issue-back}; also bound to
+@kbd{C-o} in Evil normal state).
+@item C
+Open a @code{linear-edit-mode} buffer to post a new comment
+(@code{linear-issue-add-comment}).
+@item u
+Remove the issue relation on the current line after confirmation
+(@code{linear-issue-unlink-at-point}).
+@item e
+@itemx s
+@itemx L
+@itemx w
+@itemx d
+@itemx r
+@itemx o
+@itemx ?
+Consistent action bindings matching @code{linear-list-mode}: edit
+transient (@kbd{e}), quick state (@kbd{s}), link transient (@kbd{L}),
+share transient (@kbd{w} / Evil @kbd{Y}), soft-delete archive (@kbd{d}),
+refresh (@kbd{r}), browse in web browser (@kbd{o} / Evil
+@kbd{gx}), and top-level dispatch (@kbd{?}).
+@end table
+
+@c ====================================================================
+@node Creating and Editing, Linking Issues, Issue Detail View, Top
+@chapter Creating and Editing Issues
+@cindex creating issues
+@cindex editing issues
+@cindex linear-edit-mode
+
+@section Creating Issues
+@findex linear-create-transient
+
+Press @kbd{c} to open @code{linear-create-transient}.  By default, the
+active project and its team are preselected automatically.  You can set
+optional infix arguments before creating:
+
+@table @kbd
+@item -t
+Team (@code{--team=}).
+@item -P
+Project (@code{--project=}).
+@item -s
+Initial workflow state (@code{--state=}).
+@item -p
+Priority (@code{--priority=}: Urgent, High, Medium, Low, None).
+@item -a
+Assignee (@code{--assignee=}, including @samp{@@me}).
+@item -l
+Comma-separated labels (@code{--labels=}).
+@item -u
+Parent issue identifier (@code{--parent=}).
+@end table
+
+Then choose a creation action:
+
+@table @kbd
+@item c
+Open a @code{linear-edit-mode} buffer to write the title on line 1 and
+Markdown description on subsequent lines (@code{linear-create-in-buffer}).
+@item q
+Quickly create an issue with a title prompted in the minibuffer
+(@code{linear-create-quick}).
+@end table
+
+@section Editing Issues
+@findex linear-edit-transient
+@findex linear-set-state
+
+Press @kbd{s} anywhere in the list or detail view for an immediate
+@code{completing-read} workflow state change (single or bulk).  Moving
+an issue's state immediately relocates it to the corresponding status
+section in @code{linear-list-mode}.
+
+Press @kbd{e} to open @code{linear-edit-transient}:
+
+@table @kbd
+@item s
+Change workflow state (single or bulk).
+@item p
+Change priority (single or bulk).
+@item a
+Set or clear assignee, including @samp{@@me} and @samp{<Unassigned>}
+(single or bulk).
+@item P
+Move to another project or clear project (single or bulk).
+@item l
+Replace labels (single or bulk).
+@item t
+Edit title in the minibuffer (single issue).
+@item d
+Edit Markdown description in @code{linear-edit-mode} (single issue).
+@item e
+Edit both title and description in @code{linear-edit-mode} (single issue).
+@item C
+Add a comment in @code{linear-edit-mode} (single issue).
+@item x
+Soft-delete (archive) target issue(s) after confirmation.
+@item X
+Permanently delete target issue(s) after @code{yes-or-no-p} confirmation.
+@end table
+
+@section Commit-Style Edit Buffer
+
+@code{linear-edit-mode} is a minor mode activated on top of
+@code{gfm-mode}, @code{markdown-mode}, or @code{text-mode} (configurable
+via @code{linear-edit-major-mode}).  When composing or editing both
+title and description, the first non-empty line is parsed as the title
+and the remainder as the Markdown description.
+
+@table @kbd
+@item C-c C-c
+Submit the buffer contents to Linear and restore the previous window
+configuration (@code{linear-edit-commit}; Evil normal state @kbd{ZZ}).
+@item C-c C-k
+Abort editing and discard the buffer (@code{linear-edit-cancel}; Evil
+normal state @kbd{ZQ}).
+@end table
+
+@c ====================================================================
+@node Linking Issues, Sharing and Agent Context, Creating and Editing, Top
+@chapter Linking and Relating Issues
+@cindex linking issues
+@cindex issue relations
+@findex linear-link-transient
+
+Press @kbd{L} in either @code{linear-list-mode} or @code{linear-issue-mode}
+to open @code{linear-link-transient}.
+
+@section Two Linking Workflows
+
+@table @strong
+@item Single issue
+Place point on an issue, press @kbd{L}, choose the relation type, and
+select the target issue via @code{completing-read}.
+
+@item Dired marked-to-point
+Mark one or more source issues with @kbd{m}, move point onto an unmarked
+target issue, and press @kbd{L}.  The transient header displays
+@samp{Link marked [ENG-1, ENG-2] --> ENG-5} and links every marked issue
+directly to the target at point without prompting.
+@end table
+
+@section Relation Commands
+
+@table @kbd
+@item b
+Source issue(s) @strong{block} target issue (@code{linear-link-blocks}).
+@item B
+Source issue(s) are @strong{blocked by} target issue
+(@code{linear-link-blocked-by}).
+@item r
+Source issue(s) @strong{relate to} target issue (@code{linear-link-relates-to}).
+@item d
+Source issue(s) are @strong{duplicate of} target issue
+(@code{linear-link-duplicate-of}).
+@item p
+Set target issue as the @strong{parent} of source issue(s)
+(@code{linear-link-set-parent}).
+@item P
+Clear the parent issue from target issue(s) (@code{linear-link-clear-parent}).
+@item u
+Pick an existing relation on the current issue and remove it
+(@code{linear-link-unlink}).
+@end table
+
+@c ====================================================================
+@node Sharing and Agent Context, Evil Mode Integration, Linking Issues, Top
+@chapter Sharing and Agent Context
+@cindex sharing
+@cindex clipboard
+@cindex agent context
+@findex linear-share-transient
+
+Press @kbd{w} (Emacs state) or @kbd{Y} (Evil normal state, or inside
+@kbd{?} @code{linear-dispatch}) to open @code{linear-share-transient}.
+Like all other actions, it operates on all Dired-marked issues if any
+are marked, or on the issue at point / current detail issue otherwise.
+
+@section Share Options and Actions
+
+@table @kbd
+@item -C
+Toggle @code{--no-comments} to exclude comment threads when copying
+agent context.
+@item l
+Copy the Linear URL(s) to the clipboard (@code{linear-share-copy-link}).
+@item m
+Copy Markdown link(s) formatted as @samp{[ENG-123: Title](url)}
+(@code{linear-share-copy-markdown-link}).
+@item i
+Copy issue identifier(s) such as @samp{ENG-123}
+(@code{linear-share-copy-identifier}).
+@item c
+Copy rich, structured Markdown context ready to paste into an AI coding
+agent (@code{linear-share-copy-agent-context}).
+@end table
+
+@section Agent Context Format
+
+When @kbd{c} is invoked from @code{linear-list-mode} on summary-only
+cached issues, @code{linear.el} automatically fetches full issue details
+(description, parent, sub-issues, bidirectional relations, and comments)
+before copying to the clipboard.  Multiple marked issues are joined with
+@samp{---} dividers.
+
+You can customize the exported format by setting
+@code{linear-share-agent-context-function} to a custom function
+accepting @code{(issue include-comments)}.
+
+@c ====================================================================
+@node Evil Mode Integration, Customization, Sharing and Agent Context, Top
+@chapter Evil Mode Integration
+@cindex evil-mode
+@cindex evil-collection
+
+When @code{evil} is loaded (and @code{linear-evil-enable} is non-nil),
+@code{linear-evil.el} automatically configures @code{normal} initial
+state for @code{linear-list-mode} and @code{linear-issue-mode} using
+@code{evil-collection-dired} and @code{evil-collection-magit}
+conventions.  Standard Vim motions (@kbd{h/j/k/l}, @kbd{gg/G}, @kbd{/},
+@kbd{n/N}, @kbd{v/V}) remain untouched.
+
+@section Issue List Bindings (Evil)
+
+@table @kbd
+@item RET
+Open issue detail or toggle status header.
+@item TAB / za / zo / zc
+Toggle, open, or close status section fold.
+@item S-TAB / zR / zM
+Toggle all, expand all, or collapse all sections.
+@item gj / gk / ]] / [[
+Jump to next or previous status section header.
+@item m / u / U / t
+Mark, unmark, unmark all, or toggle marks.  @kbd{m}, @kbd{u}, and
+@kbd{d} also work in Evil Visual state (@kbd{v}/@kbd{V}) to mark ranges.
+@item d / x
+Flag for soft-delete (archive) / execute flagged archives.
+@item r / gx / Y / q
+Refresh / browse in browser / Share transient / quit window.
+@item P / ? / c / e / s / L / f / S
+Project scope / dispatch / create / edit / state / link / filter / sort.
+@end table
+
+@section Issue Detail and Edit Bindings (Evil)
+
+In @code{linear-issue-mode} normal state:
+
+@table @kbd
+@item RET
+Follow linked issue or URL at point.
+@item C-o / ^
+Navigate back in issue history (or return to list buffer).
+@item r / gx / Y / q
+Refresh / browse in browser / Share transient / quit window.
+@item e / s / L / C / c / d / u / ?
+Edit / state / link / comment / create / archive / unlink at point / dispatch.
+@end table
+
+In @code{linear-edit-mode} normal state:
+
+@table @kbd
+@item ZZ
+Commit and submit to Linear (@code{linear-edit-commit}).
+@item ZQ
+Cancel and discard buffer (@code{linear-edit-cancel}).
+@end table
+
+@c ====================================================================
+@node Customization, Architecture and Testing, Evil Mode Integration, Top
+@chapter Customization Reference
+@cindex customization
+@cindex variables
+
+All user options belong to the @code{linear} customization group
+(@kbd{M-x customize-group RET linear RET}).
+
+@section Core & Scope Options
+
+@defopt linear-default-project
+Default Linear project name, slug, or UUID (or team key/name) opened by
+@kbd{M-x linear}.  Safe as a directory-local variable.  Default: @code{nil}.
+@end defopt
+
+@section API & Transport Options
+
+@defopt linear-api-endpoint
+GraphQL API endpoint URL.  Default: @code{"https://api.linear.app/graphql"}.
+@end defopt
+
+@defopt linear-api-key
+Linear API key string or zero-argument function returning one.  When
+@code{nil}, falls back to @code{auth-source} and @env{LINEAR_API_KEY}.
+Default: @code{nil}.
+@end defopt
+
+@defopt linear-api-auth-type
+How the @code{Authorization} header is formatted: @code{auto} (default),
+@code{api-key} (raw Personal API Key), or @code{oauth} (prepends
+@samp{Bearer }).
+@end defopt
+
+@defopt linear-api-curl-program
+Path to the @command{curl} executable for async HTTP transport.
+@command{curl} is required; requests signal a @code{user-error} when this
+is @code{nil}.  Default: result of
+@code{(executable-find "curl")}.
+@end defopt
+
+@defopt linear-api-timeout
+HTTP request timeout in seconds.  Default: @code{30}.
+@end defopt
+
+@defopt linear-api-page-size
+Number of issues requested per GraphQL page (cursor pagination fetches
+all remaining pages automatically).  Default: @code{50}.
+@end defopt
+
+@section OAuth 2.0 Options
+
+@defopt linear-oauth-client-id
+Linear OAuth application Client ID.  When @code{nil},
+@code{linear-login} prompts interactively.  Default: @code{nil}.
+@end defopt
+
+@defopt linear-oauth-client-secret
+Optional OAuth Client Secret (string or zero-argument function).  Leave
+@code{nil} for public PKCE clients.  Default: @code{nil}.
+@end defopt
+
+@defopt linear-oauth-redirect-uri
+Redirect URI registered with your Linear OAuth application.  Must match
+the Callback URL configured in Linear exactly.  Default:
+@code{"http://localhost"}.
+@end defopt
+
+@defopt linear-oauth-scopes
+Comma-separated Linear OAuth scopes requested during login.  Default:
+@code{"read,write"}.
+@end defopt
+
+@defopt linear-oauth-use-pkce
+When non-nil, include RFC 7636 PKCE (@code{S256}) parameters.  Default:
+@code{t}.
+@end defopt
+
+@defopt linear-oauth-browse-url
+Whether @code{linear-login} opens the authorization link in your
+browser: @code{ask} (default), @code{t}, or @code{nil}.
+@end defopt
+
+@defopt linear-oauth-token-file
+Path where OAuth tokens are stored (with @code{0600} permissions;
+supports @file{.gpg}).  Default:
+@file{linear-oauth-token.json} in @code{user-emacs-directory}.
+@end defopt
+
+@section List View Options
+
+@defopt linear-collapsed-state-types
+List of Linear workflow state type strings collapsed by default when a
+list buffer first renders.  Default: @code{'("completed" "canceled")}.
+@end defopt
+
+@defopt linear-list-show-empty-groups
+When non-nil, display workflow status group headers even when they have
+zero matching issues.  Default: @code{nil}.
+@end defopt
+
+@defopt linear-list-default-sort
+Default sort order within each status group: @code{priority} (default),
+@code{updated}, @code{created}, @code{identifier}, or @code{title}.
+@end defopt
+
+@section Editing, Sharing, and Evil Options
+
+@defopt linear-edit-major-mode
+Major mode function used for @code{linear-edit-mode} buffers.  When
+@code{nil}, prefers @code{gfm-mode}, then @code{markdown-mode}, then
+@code{text-mode}.  Default: @code{nil}.
+@end defopt
+
+@defopt linear-share-include-comments
+When non-nil, include comments in exported agent context by default
+(can be overridden per invocation via @kbd{-C} in
+@code{linear-share-transient}).  Default: @code{t}.
+@end defopt
+
+@defopt linear-share-agent-context-function
+Function called as @code{(func issue include-comments)} to format an
+issue alist for agent context export.  Default:
+@code{#'linear-share-format-agent-context}.
+@end defopt
+
+@defopt linear-evil-enable
+When non-nil, configure Evil states and keybindings automatically when
+@code{evil} is loaded.  Default: @code{t}.
+@end defopt
+
+@c ====================================================================
+@node Architecture and Testing, Command and Variable Index, Customization, Top
+@chapter Architecture and Testing
+@cindex architecture
+@cindex testing
+
+@section Module Overview
+
+@table @file
+@item linear.el
+Entry point (@code{linear}, @code{linear-set-project}) and scope resolution.
+@item linear-api.el
+Async @command{curl} GraphQL client, auth resolution,
+pagination, and all GraphQL queries and mutations.
+@item linear-oauth.el
+OAuth 2.0 + PKCE login flow (@code{linear-login}, @code{linear-logout},
+@code{linear-auth-transient}), token storage, and automatic refresh.
+@item linear-cache.el
+In-memory cache for viewer, teams, projects, lazy per-team metadata
+(states, labels, members), and issues.
+@item linear-list.el
+Collapsible status-grouped Dired-like issue list mode (@code{linear-list-mode}).
+@item linear-issue.el
+Issue detail buffer (@code{linear-issue-mode}) with clickable relations
+and history stack.
+@item linear-edit.el
+Commit-style prose editor (@code{linear-edit-mode}).
+@item linear-transient.el
+Magit-style Transient menus (dispatch, create, edit, link, filter, sort).
+@item linear-share.el
+Share Transient and Markdown agent-context exporter.
+@item linear-evil.el
+Optional @code{evil} and @code{evil-collection} integration.
+@end table
+
+@section GraphQL Complexity and Caching
+@cindex GraphQL complexity
+@cindex caching
+
+Linear enforces a 10,000-point GraphQL query complexity limit.  To stay
+well under this budget:
+
+@table @strong
+@item Lightweight bootstrap
+Initial bootstrap fetches only viewer, team summaries, and projects.
+
+@item Lazy per-team metadata
+Per-team workflow states, labels, and active members are fetched lazily
+for the active project or team scope via
+@code{linear-cache-ensure-team-metadata}.
+
+@item Bounded pagination
+Issue lists paginate at @code{linear-api-page-size} (default 50) with
+bounded @code{labels(first: 10)}.
+
+@item Manual refresh
+Press @kbd{C-u r} to force-refresh cached
+workspace and team metadata, or run @kbd{M-x linear-cache-clear}.
+@end table
+
+@section Running the Test Suite
+
+Offline ERT unit tests use a mock transport function
+(@code{linear-api-transport-function}) and require no network access:
+
+@example
+emacs -batch -L . -l ert -l test/linear-test.el \
+  -f ert-run-tests-batch-and-exit
+@end example
+
+Strict byte-compilation check:
+
+@example
+emacs -batch -L . --eval '(setq byte-compile-error-on-warn t)' \
+  -f batch-byte-compile linear-*.el linear.el
+@end example
+
+@c ====================================================================
+@node Command and Variable Index, Concept Index, Architecture and Testing, Top
+@unnumbered Command and Variable Index
+
+@printindex fn
+
+@c ====================================================================
+@node Concept Index, , Command and Variable Index, Top
+@unnumbered Concept Index
+
+@printindex cp
+
+@bye
