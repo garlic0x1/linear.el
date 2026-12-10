@@ -178,11 +178,14 @@ browser's address bar or just the @code{code} parameter and paste it
 into the minibuffer prompt.
 
 @item 3. Automatic persistence and refresh
-Tokens (and your Client ID) are saved to @code{linear-oauth-token-file}
-with @code{0600} permissions.  Expired tokens refresh automatically
-across Emacs restarts with Linear's refresh-token rotation.  Run
-@kbd{M-x linear-logout} to revoke the token and clear local credentials,
-or @kbd{M-x linear-oauth-status} to inspect token expiry.
+Login asks whether to save the token to
+@code{linear-oauth-authinfo-file} (default @file{~/.authinfo}).  If you
+agree, the token and your Client ID are stored in a
+@samp{machine api.linear.app login oauth} entry, which is updated as the
+token refreshes automatically across Emacs restarts.  Otherwise the token
+lasts only for the current session.  Run @kbd{M-x linear-logout} to
+revoke the token and remove the entry, or @kbd{M-x linear-oauth-status}
+to inspect token expiry and where it is stored.
 @end table
 
 @subsection Option B: Personal API Key
@@ -814,10 +817,10 @@ Whether @code{linear-login} opens the authorization link in your
 browser: @code{ask} (default), @code{t}, or @code{nil}.
 @end defopt
 
-@defopt linear-oauth-token-file
-Path where OAuth tokens are stored (with @code{0600} permissions;
-supports @file{.gpg}).  Default:
-@file{linear-oauth-token.json} in @code{user-emacs-directory}.
+@defopt linear-oauth-authinfo-file
+Authinfo (netrc) file where the OAuth token is stored, if you agree at
+login.  Other entries in the file are left untouched.  A @file{.gpg}
+file name is encrypted with EasyPG.  Default: @file{~/.authinfo}.
 @end defopt
 
 @section List View Options

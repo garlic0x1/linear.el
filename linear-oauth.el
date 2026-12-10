@@ -8,8 +8,8 @@
 ;;; Commentary:
 
 ;; Implements Linear's OAuth 2.0 authorization code flow with PKCE (S256),
-;; token persistence, automatic refresh with refresh-token rotation, and
-;; token revocation:
+;; token persistence in an authinfo file (`~/.authinfo' by default),
+;; automatic refresh with refresh-token rotation, and token revocation:
 ;; https://linear.app/developers/oauth-2-0-authentication
 ;;
 ;; Interactive entry points:
@@ -19,6 +19,7 @@
 
 ;;; Code:
 
+(require 'auth-source)
 (require 'cl-lib)
 (require 'json)
 (require 'subr-x)
@@ -71,12 +72,18 @@ the link."
                  (const :tag "Only display and copy link" nil))
   :group 'linear)
 
-(defcustom linear-oauth-token-file
-  (expand-file-name "linear-oauth-token.json" user-emacs-directory)
-  "File where Linear OAuth tokens are stored (with 0600 permissions).
-Supports `.gpg' extensions transparently via Emacs EPA if desired."
+(defcustom linear-oauth-authinfo-file "~/.authinfo"
+  "Authinfo (netrc) file where the Linear OAuth token is stored.
+`linear-oauth-login' asks before adding an entry, and `linear-oauth-logout'
+removes it.  A `.gpg' file name is encrypted transparently via EasyPG."
   :type 'file
   :group 'linear)
+
+(defconst linear-oauth--authinfo-host "api.linear.app"
+  "The `machine' of the authinfo entry holding the OAuth token.")
+
+(defconst linear-oauth--authinfo-user "oauth"
+  "The `login' of the authinfo entry holding the OAuth token.")
 
 (defcustom linear-oauth-authorize-url "https://linear.app/oauth/authorize"
   "Linear OAuth 2.0 authorization endpoint."
@@ -97,7 +104,12 @@ Supports `.gpg' extensions transparently via Emacs EPA if desired."
   "In-memory cached OAuth token alist.")
 
 (defvar linear-oauth--token-loaded nil
-  "Non-nil once `linear-oauth-token-file' has been checked.")
+  "Non-nil once `linear-oauth-authinfo-file' has been checked.")
+
+(defvar linear-oauth--persist nil
+  "Non-nil when the OAuth token is kept in `linear-oauth-authinfo-file'.
+Set when a stored token is loaded, or when the user agrees to save one
+during `linear-oauth-login'.")
 
 (defvar linear-oauth--refresh-waiters nil
   "List of (CALLBACK . ERROR-CALLBACK) waiting on an in-flight token refresh.")
@@ -214,53 +226,119 @@ verifies that they match."
 
 ;;; Token Persistence
 
+(defconst linear-oauth--authinfo-number-fields '(expires_in expires_at obtained_at)
+  "Token fields stored as numbers.")
+
+(defun linear-oauth--authinfo-quote (value)
+  "Return VALUE as a netrc token, quoting it when needed."
+  (cond
+   ((not (string-match-p "[\"' \t\n#]" value)) value)
+   ((not (string-search "\"" value)) (format "\"%s\"" value))
+   ((not (string-search "'" value)) (format "'%s'" value))
+   (t (error "Cannot store a value with both quote characters in authinfo"))))
+
+(defun linear-oauth--token-to-authinfo (token)
+  "Return the authinfo line, without newline, that stores TOKEN."
+  (mapconcat
+   #'identity
+   (append
+    (list "machine" linear-oauth--authinfo-host
+          "login" linear-oauth--authinfo-user
+          "password" (linear-oauth--authinfo-quote (alist-get 'access_token token)))
+    (cl-loop for (key . val) in token
+             for str = (cond ((null val) nil)
+                             ((eq key 'access_token) nil)
+                             ((numberp val) (number-to-string val))
+                             ((listp val) (string-join val ","))
+                             (t val))
+             when str
+             append (list (symbol-name key) (linear-oauth--authinfo-quote str))))
+   " "))
+
+(defun linear-oauth--authinfo-to-token (entry)
+  "Convert authinfo ENTRY, an alist of strings, into a token alist."
+  (cl-loop for (key . val) in entry
+           for sym = (intern key)
+           unless (member key '("machine" "login"))
+           collect (cons (if (eq sym 'password) 'access_token sym)
+                         (cond
+                          ((memq sym linear-oauth--authinfo-number-fields)
+                           (string-to-number val))
+                          ((eq sym 'scope) (split-string val "," t))
+                          (t val)))))
+
+(defun linear-oauth--authinfo-entry-regexp ()
+  "Return a regexp matching the start of the OAuth token's authinfo entry."
+  (format "^[ \t]*machine[ \t]+%s[ \t]+login[ \t]+%s\\_>"
+          (regexp-quote linear-oauth--authinfo-host)
+          (regexp-quote linear-oauth--authinfo-user)))
+
+(defun linear-oauth--authinfo-write (token)
+  "Store TOKEN in `linear-oauth-authinfo-file', or remove it when nil.
+Only the OAuth entry is changed; other entries are kept as they are."
+  (let ((file (and linear-oauth-authinfo-file
+                   (expand-file-name linear-oauth-authinfo-file))))
+    (when (and file (or token (file-exists-p file)))
+      (with-temp-buffer
+        (when (file-exists-p file)
+          (insert-file-contents file))
+        (let ((original (buffer-string))
+              (entry-re (linear-oauth--authinfo-entry-regexp)))
+          (goto-char (point-min))
+          (while (re-search-forward entry-re nil t)
+            (let ((start (line-beginning-position)))
+              (forward-line 1)
+              ;; An entry runs until the next `machine' or `default'.
+              (while (and (not (eobp))
+                          (not (looking-at "[ \t]*\\(machine\\|default\\)\\_>")))
+                (forward-line 1))
+              (delete-region start (point))
+              (goto-char start)))
+          (when token
+            (goto-char (point-max))
+            (unless (or (bobp) (bolp)) (insert "\n"))
+            (insert (linear-oauth--token-to-authinfo token) "\n"))
+          (unless (equal original (buffer-string))
+            (let ((coding-system-for-write 'utf-8))
+              (with-file-modes #o600
+                (write-region nil nil file nil 'silent)))
+            ;; An existing file keeps its mode; never leave a token readable
+            ;; by other users.
+            (when (and token (/= 0 (logand (file-modes file) #o077)))
+              (set-file-modes file #o600))
+            (auth-source-forget-all-cached)))))))
+
 (defun linear-oauth--load-token ()
-  "Load OAuth token alist from `linear-oauth-token-file' into memory."
+  "Load the OAuth token from `linear-oauth-authinfo-file' into memory."
   (setq linear-oauth--token-loaded t)
-  (when (and linear-oauth-token-file (file-readable-p linear-oauth-token-file))
-    (condition-case err
-        (with-temp-buffer
-          (insert-file-contents linear-oauth-token-file)
-          (let ((parsed (json-parse-string (buffer-string)
-                                           :object-type 'alist
-                                           :array-type 'list
-                                           :null-object nil
-                                           :false-object nil)))
-            (setq linear-oauth--token parsed)))
-      (error
-       (message "Warning: could not read %s: %s"
-                linear-oauth-token-file (error-message-string err))
-       (setq linear-oauth--token nil))))
+  (let ((file (and linear-oauth-authinfo-file
+                   (expand-file-name linear-oauth-authinfo-file))))
+    (when (and file (file-readable-p file))
+      (condition-case err
+          (when-let* ((entry (car (auth-source-netrc-parse
+                                   :file file :max 1
+                                   :host linear-oauth--authinfo-host
+                                   :user linear-oauth--authinfo-user))))
+            (setq linear-oauth--token (linear-oauth--authinfo-to-token entry)
+                  linear-oauth--persist t))
+        (error
+         (message "Warning: could not read %s: %s"
+                  file (error-message-string err))
+         (setq linear-oauth--token nil)))))
   linear-oauth--token)
 
 (defun linear-oauth--save-token (token-alist)
-  "Persist TOKEN-ALIST to memory and `linear-oauth-token-file' with 0600 mode."
+  "Keep TOKEN-ALIST in memory, and in the authinfo file when persisting."
   (setq linear-oauth--token token-alist
         linear-oauth--token-loaded t)
-  (when linear-oauth-token-file
-    (let* ((dir (file-name-directory linear-oauth-token-file))
-           (ht (make-hash-table :test #'equal)))
-      (when (and dir (not (file-directory-p dir)))
-        (make-directory dir t))
-      (dolist (pair token-alist)
-        (when (cdr pair)
-          (puthash (symbol-name (car pair))
-                   (if (and (eq (car pair) 'scope) (listp (cdr pair)))
-                       (vconcat (cdr pair))
-                     (cdr pair))
-                   ht)))
-      (let ((coding-system-for-write 'utf-8))
-        (with-temp-file linear-oauth-token-file
-          (insert (json-serialize ht) "\n"))
-        (ignore-errors
-          (set-file-modes linear-oauth-token-file #o600))))))
+  (linear-oauth--authinfo-write (and linear-oauth--persist token-alist)))
 
 (defun linear-oauth-clear-token ()
-  "Clear in-memory OAuth token and delete `linear-oauth-token-file'."
+  "Clear the in-memory OAuth token and remove its authinfo entry."
   (setq linear-oauth--token nil
-        linear-oauth--token-loaded t)
-  (when (and linear-oauth-token-file (file-exists-p linear-oauth-token-file))
-    (delete-file linear-oauth-token-file)))
+        linear-oauth--token-loaded t
+        linear-oauth--persist nil)
+  (linear-oauth--authinfo-write nil))
 
 (defun linear-oauth-token ()
   "Return the current OAuth token alist, loading from disk if needed."
@@ -455,17 +533,23 @@ With prefix argument PROMPT-CLIENT-ID, always prompt for the Client ID."
             (browse-url auth-url))
           (let* ((response (read-string "Paste Linear redirect URL or authorization code: "))
                  (code (linear-oauth-parse-callback-input response state)))
-            (message "Exchanging authorization code with Linear...")
-            (linear-oauth-exchange-code
-             code client-id redirect-uri verifier
-             (lambda (tok)
-               (let ((exp (alist-get 'expires_in tok))
-                     (has-ref (alist-get 'refresh_token tok)))
-                 (message "Linear OAuth login succeeded!%s%s  Run M-x linear to start."
-                          (if exp (format " (expires in %dh)" (/ exp 3600)) "")
-                          (if has-ref " [auto-refresh enabled]" ""))))
-             (lambda (err)
-               (message "Linear OAuth login failed: %s" err)))))
+            (let ((was-persisting linear-oauth--persist))
+              (setq linear-oauth--persist
+                    (and linear-oauth-authinfo-file
+                         (y-or-n-p (format "Save Linear OAuth token to %s? "
+                                           linear-oauth-authinfo-file))))
+              (message "Exchanging authorization code with Linear...")
+              (linear-oauth-exchange-code
+               code client-id redirect-uri verifier
+               (lambda (tok)
+		 (let ((exp (alist-get 'expires_in tok))
+                       (has-ref (alist-get 'refresh_token tok)))
+                   (message "Linear OAuth login succeeded!%s%s  Run M-x linear to start."
+                            (if exp (format " (expires in %dh)" (/ exp 3600)) "")
+                            (if has-ref " [auto-refresh enabled]" ""))))
+               (lambda (err)
+		 (setq linear-oauth--persist was-persisting)
+		 (message "Linear OAuth login failed: %s" err))))))
       (when (buffer-live-p link-buf)
         (kill-buffer link-buf)))))
 
@@ -520,8 +604,11 @@ With prefix argument PROMPT-CLIENT-ID, always prompt for the Client ID."
                       ((null left) "no expiry recorded")
                       ((<= left 0) "expired (will auto-refresh)")
                       (t (format "valid for %dm" (max 1 (/ left 60))))))
-             (ref (if (alist-get 'refresh_token tok) "refresh token present" "no refresh token")))
-        (message "Linear auth: OAuth 2.0 (%s, %s)" status ref)))
+             (ref (if (alist-get 'refresh_token tok) "refresh token present" "no refresh token"))
+             (where (if linear-oauth--persist
+                        (format "stored in %s" linear-oauth-authinfo-file)
+                      "not saved; this session only")))
+        (message "Linear auth: OAuth 2.0 (%s, %s, %s)" status ref where)))
      (t
       (message "Linear auth: no OAuth token stored (using auth-source / LINEAR_API_KEY, or run M-x linear-login)")))))
 

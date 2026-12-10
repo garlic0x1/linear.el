@@ -582,10 +582,11 @@
                  "st1")))
 
 (ert-deftest linear-test-oauth-exchange-refresh-and-graphql ()
-  (let* ((tmp-file (make-temp-file "linear-oauth-test-" nil ".json"))
-         (linear-oauth-token-file tmp-file)
+  (let* ((tmp-file (make-temp-file "linear-oauth-test-" nil ".authinfo"))
+         (linear-oauth-authinfo-file tmp-file)
          (linear-oauth--token nil)
          (linear-oauth--token-loaded nil)
+         (linear-oauth--persist t)
          (linear-oauth--refresh-waiters nil)
          (linear-oauth-client-id "cid-test")
          (linear-oauth-client-secret nil)
@@ -627,6 +628,52 @@
                 linear-oauth--token-loaded nil)
           (should (equal (linear-oauth-access-token) "acc-2"))
           (should (equal (alist-get 'refresh_token (linear-oauth-token)) "ref-2")))
+      (when (file-exists-p tmp-file)
+        (delete-file tmp-file)))))
+
+(ert-deftest linear-test-oauth-authinfo-storage ()
+  (let* ((tmp-file (make-temp-file "linear-oauth-test-" nil ".authinfo"))
+         (linear-oauth-authinfo-file tmp-file)
+         (linear-oauth--token nil)
+         (linear-oauth--token-loaded nil)
+         (linear-oauth--persist t)
+         (other "machine example.com login me password \"p w\"\n")
+         (tok '((access_token . "acc-1") (token_type . "Bearer")
+                (refresh_token . "ref-1") (scope "read" "write")
+                (expires_in . 3600) (expires_at . 1800000000)
+                (obtained_at . 1799996400) (client_id . "cid-1")))
+         (read-file (lambda ()
+                      (with-temp-buffer
+                        (insert-file-contents tmp-file)
+                        (buffer-string)))))
+    (unwind-protect
+        (progn
+          (with-temp-file tmp-file (insert other))
+          (set-file-modes tmp-file #o644)
+          ;; Saving appends one entry and keeps the existing one
+          (linear-oauth--save-token tok)
+          (should (string-prefix-p other (funcall read-file)))
+          (should (= (file-modes tmp-file) #o600))
+          (should (= 2 (length (split-string (funcall read-file) "login oauth"))))
+          ;; Reloading round-trips every field
+          (setq linear-oauth--token nil linear-oauth--token-loaded nil
+                linear-oauth--persist nil)
+          (should (equal (linear-oauth-token) tok))
+          (should linear-oauth--persist)
+          ;; A rotated token replaces the entry instead of adding one
+          (linear-oauth--save-token
+           (cons '(access_token . "acc-2") (cdr tok)))
+          (let ((contents (funcall read-file)))
+            (should (string-search "password acc-2" contents))
+            (should-not (string-search "acc-1" contents)))
+          ;; Logout removes only the OAuth entry
+          (linear-oauth-clear-token)
+          (should (equal (funcall read-file) other))
+          (should-not linear-oauth--persist)
+          ;; Not persisting never creates the file
+          (delete-file tmp-file)
+          (linear-oauth--save-token tok)
+          (should-not (file-exists-p tmp-file)))
       (when (file-exists-p tmp-file)
         (delete-file tmp-file)))))
 

@@ -44,7 +44,7 @@ Requires Emacs 30+ (for built-in `use-package` `:vc`), `git`, and `curl`:
 **Option A — OAuth 2.0 login flow (`M-x linear-login`):**
 1. Create an OAuth app at `https://linear.app/{{ USERNAME }}/settings/api/applications/new` (replacing `{{ USERNAME }}` with your Linear workspace slug) and set its **Callback URL** to `http://localhost` (matches `linear-oauth-redirect-uri`'s default; no local server is needed).
 2. Run `M-x linear-login` (or `?` → `A` → `l`). It prompts for your Client ID, opens/copies the authorization link, and asks you to paste back either the full redirect URL (`http://localhost?code=...&state=...`) or just the `code` parameter.
-3. Tokens (and Client ID) are saved with `0600` permissions and auto-refreshed across restarts with refresh-token rotation. Run `M-x linear-logout` to revoke.
+3. It asks whether to save the token to `~/.authinfo` (set `linear-oauth-authinfo-file` to use another file, e.g. `~/.authinfo.gpg`). If you agree, it adds a `machine api.linear.app login oauth ...` entry that is kept up to date as the token auto-refreshes across restarts; otherwise the token lasts only for this Emacs session. Run `M-x linear-logout` to revoke the token and remove the entry.
 
 **Option B — Personal API Key:**
 Create a Personal API Key (**Linear Settings → Security & access → Personal API keys**) and configure via one of:

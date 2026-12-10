@@ -160,12 +160,15 @@ different Client ID):
      paste it into the minibuffer prompt.
 
 3. Automatic persistence and refresh
-     Tokens (and your Client ID) are saved to
-     `linear-oauth-token-file' with `0600' permissions.  Expired
-     tokens refresh automatically across Emacs restarts with Linear's
-     refresh-token rotation.  Run `M-x linear-logout' to revoke the
-     token and clear local credentials, or `M-x linear-oauth-status'
-     to inspect token expiry.
+     Login asks whether to save the token to
+     `linear-oauth-authinfo-file' (default `~/.authinfo').  If you
+     agree, the token and your Client ID are stored in a `machine
+     api.linear.app login oauth' entry, which is updated as the token
+     refreshes automatically across Emacs restarts.  Otherwise the
+     token lasts only for the current session.  Run `M-x
+     linear-logout' to revoke the token and remove the entry, or `M-x
+     linear-oauth-status' to inspect token expiry and where it is
+     stored.
 
 
 Option B: Personal API Key
@@ -778,10 +781,11 @@ OAuth 2.0 Options
      Whether `linear-login' opens the authorization link in your
      browser: `ask' (default), `t', or `nil'.
 
- -- User Option: linear-oauth-token-file
-     Path where OAuth tokens are stored (with `0600' permissions;
-     supports `.gpg').  Default:
-     `linear-oauth-token.json' in `user-emacs-directory'.
+ -- User Option: linear-oauth-authinfo-file
+     Authinfo (netrc) file where the OAuth token is stored, if you
+     agree at login.  Other entries in the file are left untouched.  A
+     `.gpg' file name is encrypted with EasyPG.  Default:
+     `~/.authinfo'.
 
 
 List View Options
@@ -919,32 +923,32 @@ Command and Variable Index
 * linear-api-page-size:         Customization.          (line  46)
 * linear-api-timeout:           Customization.          (line  43)
 * linear-auth-transient:        Authentication.         (line   5)
-* linear-collapsed-state-types: Customization.          (line  88)
+* linear-collapsed-state-types: Customization.          (line  89)
 * linear-create-transient:      Creating and Editing.   (line   9)
 * linear-default-project:       Customization.          (line  15)
 * linear-default-project:       Project Scoping.        (line   9)
-* linear-edit-major-mode:       Customization.          (line 105)
+* linear-edit-major-mode:       Customization.          (line 106)
 * linear-edit-transient:        Creating and Editing.   (line  42)
-* linear-evil-enable:           Customization.          (line 120)
+* linear-evil-enable:           Customization.          (line 121)
 * linear-filter-transient:      Browsing Issues.        (line  75)
 * linear-info:                  Installing the Info Manual.  (line   5)
 * linear-link-transient:        Linking Issues.         (line   5)
-* linear-list-default-sort:     Customization.          (line  97)
-* linear-list-show-empty-groups: Customization.         (line  93)
+* linear-list-default-sort:     Customization.          (line  98)
+* linear-list-show-empty-groups: Customization.         (line  94)
 * linear-login:                 Authentication.         (line   5)
 * linear-logout:                Authentication.         (line   5)
+* linear-oauth-authinfo-file:   Customization.          (line  79)
 * linear-oauth-browse-url:      Customization.          (line  75)
 * linear-oauth-client-id:       Customization.          (line  54)
 * linear-oauth-client-secret:   Customization.          (line  58)
 * linear-oauth-redirect-uri:    Customization.          (line  62)
 * linear-oauth-scopes:          Customization.          (line  67)
 * linear-oauth-status:          Authentication.         (line   5)
-* linear-oauth-token-file:      Customization.          (line  79)
 * linear-oauth-use-pkce:        Customization.          (line  71)
 * linear-open:                  Browsing Issues.        (line   6)
 * linear-set-state:             Creating and Editing.   (line  42)
-* linear-share-agent-context-function: Customization.   (line 115)
-* linear-share-include-comments: Customization.         (line 110)
+* linear-share-agent-context-function: Customization.   (line 116)
+* linear-share-include-comments: Customization.         (line 111)
 * linear-share-transient:       Sharing and Agent Context.  (line   5)
 * linear-sort-transient:        Browsing Issues.        (line  94)
 
@@ -1008,18 +1012,18 @@ Node: Introduction1532
 Node: Installation and Setup2761
 Node: Loading the Package3208
 Node: Authentication3861
-Node: Project Scoping6378
-Node: Installing the Info Manual7411
-Node: Browsing Issues8012
-Node: Marking and Soft Delete11170
-Node: Issue Detail View12834
-Node: Creating and Editing14517
-Node: Linking Issues17142
-Node: Sharing and Agent Context18540
-Node: Evil Mode Integration20011
-Node: Customization21839
-Node: Architecture and Testing26005
-Node: Command and Variable Index28378
-Node: Concept Index30983
+Node: Project Scoping6551
+Node: Installing the Info Manual7584
+Node: Browsing Issues8185
+Node: Marking and Soft Delete11343
+Node: Issue Detail View13007
+Node: Creating and Editing14690
+Node: Linking Issues17315
+Node: Sharing and Agent Context18713
+Node: Evil Mode Integration20184
+Node: Customization22012
+Node: Architecture and Testing26240
+Node: Command and Variable Index28613
+Node: Concept Index31218
 
 End tag table
